@@ -302,7 +302,7 @@
   color: var(--c-text);
 }
 
-/* 文件行右端的唯一按钮：预览态「编辑」用常规按钮，编辑态「保存」用主按钮（黑底），由 TSX 切换 class */
+/* 文件行操作按钮 */
 .save {
   flex: none;
 }
@@ -368,6 +368,12 @@
   line-height: 1.55;
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+.markdownPreview {
+  flex: 1;
+  min-height: 0;
+  padding: 6px 8px;
 }
 
 .readOnlyBox {

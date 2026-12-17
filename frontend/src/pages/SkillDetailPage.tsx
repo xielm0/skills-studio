@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { LibraryDetailResult, SkillFileNode } from '../../../backend/src/shared/ipc';
+import { DshDocumentViewer, isMarkdownPath } from '../components/DshDocumentViewer';
 import { EmptyState } from '../components/EmptyState';
 import { Modal } from '../components/Modal';
 import { CloseIcon, FileIcon } from '../components/icons';
@@ -15,6 +16,7 @@ interface TabState {
   /** 上次成功保存（或刚读取）的内容；与 content 不同即「未保存」 */
   saved: string;
   editable: boolean;
+  editing: boolean;
   reason: string | null;
   size: number;
   loading: boolean;
@@ -69,8 +71,8 @@ function orderedChildren(node: SkillFileNode): SkillFileNode[] {
 /**
  * 技能详情（ui.md「技能详情」、tec.md §5.3/§5.4）：
  * 左侧真实文件树（含 references/scripts/assets）→ 右侧文件标签 + 文件行 + 文件内容。
- * 文件默认以预览打开；文件行右端只有一个按钮：预览态为「编辑」，点后进入编辑态变为「保存」，
- * 保存成功回到预览态。未保存内容切换文件保留；关闭有改动标签或离开页面时提示保存/放弃/取消。
+ * 文件默认预览；Markdown 阅读时渲染正文，点击「编辑」后显示源码，保存或取消后回到阅读。
+ * 编辑状态与未保存内容随标签保留；关闭有改动的标签或离开页面时提示保存/放弃/取消。
  *
  * T13：同一套组件复用于 Agent 源技能（agent 传入 agentId+dirName）：
  * 未入库技能编辑 Agent 原文件；已入库链接技能经链接写入中心库文件。
@@ -97,7 +99,6 @@ export function SkillDetailPage({ skillId, agent, folder }: { skillId?: string; 
   const [loadError, setLoadError] = useState<string | null>(null);
   const [tabs, setTabs] = useState<TabState[]>([]);
   const [active, setActive] = useState<string | null>(null);
-  const [mode, setMode] = useState<'preview' | 'edit'>('preview');
   const [expanded, setExpanded] = useState<Set<string>>(new Set(['.']));
   const [saving, setSaving] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
@@ -109,6 +110,8 @@ export function SkillDetailPage({ skillId, agent, folder }: { skillId?: string; 
   const tabsRef = useRef<TabState[]>([]);
   tabsRef.current = tabs;
   const activeTab = useMemo(() => tabs.find((tab) => tab.relPath === active) ?? null, [tabs, active]);
+  const mode = activeTab?.editing ? 'edit' : 'preview';
+  const isMarkdown = activeTab != null && isMarkdownPath(activeTab.relPath);
   const dirtyTabs = useMemo(() => tabs.filter((tab) => tab.editable && tab.content !== tab.saved), [tabs]);
   const dirtyRef = useRef(false);
   dirtyRef.current = dirtyTabs.length > 0;
@@ -131,6 +134,7 @@ export function SkillDetailPage({ skillId, agent, folder }: { skillId?: string; 
         content: '',
         saved: '',
         editable: true,
+        editing: false,
         reason: null,
         size: node?.size ?? 0,
         loading: true,
@@ -209,7 +213,7 @@ export function SkillDetailPage({ skillId, agent, folder }: { skillId?: string; 
         setTabs((prev) =>
           prev.map((item) =>
             item.relPath === relPath
-              ? { ...item, saved: sent, size: result.data.size, content: item.content }
+              ? { ...item, saved: sent, size: result.data.size, editing: item.editing && item.content !== sent }
               : item,
           ),
         );
@@ -222,17 +226,20 @@ export function SkillDetailPage({ skillId, agent, folder }: { skillId?: string; 
     [target],
   );
 
-  /** 文件行唯一按钮：预览态点「编辑」进入编辑，编辑态点「保存」写回后回到预览。 */
-  const commitActive = useCallback(async () => {
-    const tab = activeTab;
-    if (!tab || !tab.editable || tab.loading || saving != null) return;
-    if (mode === 'preview') {
-      setMode('edit');
+  function commitActive() {
+    if (!activeTab || !activeTab.editable || activeTab.loading || saving != null) return;
+    if (!activeTab.editing) {
+      applyFile(activeTab.relPath, { editing: true });
       return;
     }
-    const ok = await saveTab(tab.relPath);
-    if (ok) setMode('preview');
-  }, [activeTab, mode, saveTab, saving]);
+    void saveTab(activeTab.relPath);
+  }
+
+  function cancelEdit() {
+    if (!activeTab || saving != null) return;
+    applyFile(activeTab.relPath, { content: activeTab.saved, editing: false });
+    setFeedback(null);
+  }
 
   function removeTab(relPath: string) {
     const current = tabsRef.current;
@@ -247,6 +254,7 @@ export function SkillDetailPage({ skillId, agent, folder }: { skillId?: string; 
   }
 
   function requestClose(relPath: string) {
+    if (saving === relPath) return;
     const tab = tabsRef.current.find((item) => item.relPath === relPath);
     if (!tab) return;
     if (tab.editable && tab.content !== tab.saved) {
@@ -257,7 +265,7 @@ export function SkillDetailPage({ skillId, agent, folder }: { skillId?: string; 
   }
 
   async function saveAndClose() {
-    if (!closePrompt) return;
+    if (!closePrompt || saving != null) return;
     const ok = await saveTab(closePrompt);
     if (ok) {
       removeTab(closePrompt);
@@ -274,7 +282,7 @@ export function SkillDetailPage({ skillId, agent, folder }: { skillId?: string; 
   }
 
   async function leave(action: 'save' | 'discard') {
-    if (!pendingHash) return;
+    if (!pendingHash || saving != null) return;
     setLeaveError(null);
     setLeaveBusy(true);
     try {
@@ -393,6 +401,7 @@ export function SkillDetailPage({ skillId, agent, folder }: { skillId?: string; 
                         className={s.tabClose}
                         aria-label={`关闭 ${tab.name}`}
                         onClick={() => requestClose(tab.relPath)}
+                        disabled={saving === tab.relPath}
                       >
                         <CloseIcon size={12} />
                       </button>
@@ -413,15 +422,20 @@ export function SkillDetailPage({ skillId, agent, folder }: { skillId?: string; 
                   {activeTab.editable && activeTab.content !== activeTab.saved ? ' · 未保存修改' : ''}
                 </span>
               ) : null}
+              {isMarkdown && mode === 'edit' ? (
+                <button type="button" className={`${c.btn} ${s.save}`} onClick={cancelEdit} disabled={saving != null}>
+                  取消
+                </button>
+              ) : null}
               <button
                 type="button"
                 className={`${c.btn} ${mode === 'edit' ? c.btnPrimary : ''} ${s.save}`}
-                onClick={() => void commitActive()}
+                onClick={commitActive}
                 disabled={activeTab == null || !activeTab.editable || activeTab.loading || saving != null}
                 data-testid="skill-save"
                 data-mode={mode}
               >
-                {saving ? '保存中…' : mode === 'edit' ? '保存' : '编辑'}
+                {saving != null && saving === active ? '保存中…' : mode === 'edit' ? '保存' : '编辑'}
               </button>
             </div>
 
@@ -447,9 +461,17 @@ export function SkillDetailPage({ skillId, agent, folder }: { skillId?: string; 
                   </p>
                 </div>
               ) : mode === 'preview' ? (
-                <pre className={s.preview} data-testid="skill-preview">
-                  {activeTab.content}
-                </pre>
+                isMarkdown ? (
+                  <div key={activeTab.relPath} className={s.markdownPreview} data-testid="skill-preview">
+                    <DshDocumentViewer document={{
+                      relPath: activeTab.relPath, content: activeTab.content, base64: null, mediaType: null,
+                    }} />
+                  </div>
+                ) : (
+                  <pre className={s.preview} data-testid="skill-preview">
+                    {activeTab.content}
+                  </pre>
+                )
               ) : (
                 <textarea
                   className={s.textarea}
@@ -485,6 +507,7 @@ export function SkillDetailPage({ skillId, agent, folder }: { skillId?: string; 
                   removeTab(closePrompt);
                   setClosePrompt(null);
                 }}
+                disabled={saving != null}
               >
                 放弃修改
               </button>
@@ -516,14 +539,14 @@ export function SkillDetailPage({ skillId, agent, folder }: { skillId?: string; 
               <button type="button" className={c.btn} onClick={() => setPendingHash(null)} disabled={leaveBusy}>
                 取消
               </button>
-              <button type="button" className={c.btn} onClick={() => void leave('discard')} disabled={leaveBusy}>
+              <button type="button" className={c.btn} onClick={() => void leave('discard')} disabled={leaveBusy || saving != null}>
                 放弃修改并离开
               </button>
               <button
                 type="button"
                 className={`${c.btn} ${c.btnPrimary}`}
                 onClick={() => void leave('save')}
-                disabled={leaveBusy}
+                disabled={leaveBusy || saving != null}
               >
                 {leaveBusy ? '正在保存…' : '保存并离开'}
               </button>

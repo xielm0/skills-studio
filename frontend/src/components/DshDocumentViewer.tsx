@@ -35,6 +35,11 @@ function extension(path: string): string {
   return path.split('/').pop()?.split('.').pop()?.toLowerCase() ?? '';
 }
 
+export function isMarkdownPath(path: string): boolean {
+  const ext = extension(path);
+  return ext === 'md' || ext === 'markdown';
+}
+
 export function DshDocumentViewer({ document, mode = 'rendered', wrap = false }: {
   document: PreviewDocument;
   mode?: 'rendered' | 'code' | 'plain';
@@ -55,7 +60,7 @@ export function DshDocumentViewer({ document, mode = 'rendered', wrap = false }:
 
   if (mode === 'plain') return <pre className={css.plain} data-wrap={wrap}>{document.content}</pre>;
 
-  if ((ext === 'md' || ext === 'markdown') && mode === 'rendered') {
+  if (isMarkdownPath(document.relPath) && mode === 'rendered') {
     const split = splitFrontmatter(document.content);
     return <div className={`${css.scroll} ${markdownCss.document}`} data-document-markdown>
       {split ? <div className={markdownCss.frontmatter}>

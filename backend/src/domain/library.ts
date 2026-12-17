@@ -459,6 +459,11 @@ export class SkillLibraryService {
     }
   }
 
+  /** 读取索引中的技能摘要，供自行校验链接状态的调用方使用。 */
+  listIndexedSkills(): SkillSummary[] {
+    return this.index.list();
+  }
+
   /**
    * 中心库列表（名称/描述/Group/来源/部署摘要），从索引读取；可按来源类型与 origin 过滤。
    * T03：注入部署探针后，deployedAgents = 意图 ∩ 实际链接，另给 configuredAgents /

@@ -36,6 +36,7 @@ import {
   validateSkillRelPath,
 } from './path-guard';
 import type { SkillDeployService } from './deploy-service';
+import type { SkillSummary } from './types';
 
 export class AgentSkillsError extends Error {
   constructor(
@@ -112,11 +113,10 @@ export class AgentSkillsService {
       return base;
     }
 
-    const libSkills = this.library.listSkills();
+    // 扫描当前 Agent 的实际链接即可判定同步状态，中心库索引只用于匹配技能。
+    const libSkills = new Map(this.library.listIndexedSkills().map((skill) => [skill.dirName, skill]));
     const items: AgentSkillRow[] = [];
     const places = new Map<string, string[]>();
-    // 异步收集：toRow 的逐技能内容哈希走异步版（数千文件的 Agent 目录上，
-    // 同步版会把主进程事件循环堵满整次扫描 → 切 Agents 页「未响应」）
     await this.collect(agent, agent.skillsDir, '', 0, libSkills, items, places);
     // 排序：先按 group（相对路径首段，扁平条目为空）聚拢，组内按 Skill 名称升序，目录名兜底保证稳定
     items.sort(
@@ -152,7 +152,7 @@ export class AgentSkillsService {
     root: string,
     rel: string,
     depth: number,
-    libSkills: ReturnType<SkillLibraryService['listSkills']>,
+    libSkills: ReadonlyMap<string, SkillSummary>,
     out: AgentSkillRow[],
     places: Map<string, string[]>,
   ): Promise<void> {
@@ -171,7 +171,7 @@ export class AgentSkillsService {
 
       let info: EntryInfo;
       try {
-        info = this.inspectEntry(agent, entry, false);
+        info = this.inspectEntry(agent, entry, false, libSkills);
       } catch {
         continue;
       }
@@ -412,9 +412,14 @@ export class AgentSkillsService {
 
   /**
    * 判定目录项形态；strict=true 时缺失/非技能目录直接抛结构化错误。
-   * 绿/灰灯只在这里判定：链接目标父目录 === 中心库 skills 目录 → 绿灯。
+   * 链接指向中心库内的技能目录即为已同步。
    */
-  private inspectEntry(agent: AgentInfo, dirName: string, strict: boolean): EntryInfo {
+  private inspectEntry(
+    agent: AgentInfo,
+    dirName: string,
+    strict: boolean,
+    libSkills?: ReadonlyMap<string, SkillSummary>,
+  ): EntryInfo {
     const full = path.join(agent.skillsDir, dirName);
     const insp = inspectTarget(full);
     if (!insp.exists) {
@@ -436,15 +441,16 @@ export class AgentSkillsService {
           path.relative(this.library.skillsDir, root).split(path.sep).join('/');
       if (inLibrary) {
         const libraryDirName = path.basename(root);
-        const summary = this.library.listSkills().find((s) => s.dirName === libraryDirName);
-        const meta = summary ? null : readSkillMeta(this.library.skillsDir, libraryDirName);
+        const summary = libSkills == null
+          ? this.library.listIndexedSkills().find((skill) => skill.dirName === libraryDirName)
+          : libSkills.get(libraryDirName);
         return {
           entry: dirName,
           root,
           kind: 'link-to-library',
           isManagedLink: true,
           libraryDirName,
-          skillId: summary?.skillId ?? meta?.skillId ?? null,
+          skillId: summary?.skillId ?? readSkillMeta(this.library.skillsDir, libraryDirName)?.skillId ?? null,
           missing,
         };
       }
@@ -466,58 +472,45 @@ export class AgentSkillsService {
     return { entry: dirName, root: full, kind: 'real-dir', isManagedLink: false, libraryDirName: null, skillId: null, missing: true };
   }
 
-  private async toRow(info: EntryInfo, libSkills: ReturnType<SkillLibraryService['listSkills']>): Promise<AgentSkillRow> {
-    const md = readSkillMd(info.root);
-    if (info.isManagedLink) {
-      const summary = libSkills.find((s) => s.dirName === info.libraryDirName);
-      const meta = summary ? null : readSkillMeta(this.library.skillsDir, info.libraryDirName ?? '');
-      let sizeBytes: number | undefined;
-      try {
-        if (!info.missing) sizeBytes = (await hashAndSizeSkillDirAsync(info.root)).sizeBytes;
-      } catch {
-        sizeBytes = undefined;
-      }
+  private async toRow(info: EntryInfo, libSkills: ReadonlyMap<string, SkillSummary>): Promise<AgentSkillRow> {
+    if (info.libraryDirName != null) {
+      const summary = libSkills.get(info.libraryDirName);
+      const meta = readSkillMeta(this.library.skillsDir, info.libraryDirName);
+      const md = summary == null && (meta?.name == null || meta?.description == null)
+        ? readSkillMd(info.root)
+        : null;
       return {
         dirName: info.entry,
         name: summary?.name ?? meta?.name ?? displayName(md, info.entry),
         description: summary?.description ?? meta?.description ?? md?.meta.description ?? '',
         isManagedLink: true,
-        linkedSkillId: summary?.skillId ?? meta?.skillId ?? null,
+        linkedSkillId: info.skillId,
         inLibrary: true,
         inLibrarySameContent: true,
         status: 'synced',
-        sizeBytes,
+        sizeBytes: meta?.sizeBytes ?? undefined,
       };
     }
 
-    let hash: string | null = null;
-    let sizeBytes: number | undefined;
-    try {
-      const hashed = await hashAndSizeSkillDirAsync(info.root);
-      hash = hashed.hash;
-      sizeBytes = hashed.sizeBytes;
-    } catch {
-      hash = null;
-      sizeBytes = undefined;
-    }
+    const md = readSkillMd(info.root);
     const cleaned = validateNewDirName(md?.meta.name ?? info.entry);
-    const existing = cleaned == null ? undefined : libSkills.find((s) => s.dirName === cleaned);
+    const existing = cleaned == null ? undefined : libSkills.get(cleaned);
     let sameContent = false;
-    if (existing != null && hash != null) {
-      const existingMeta = readSkillMeta(this.library.skillsDir, existing.dirName);
-      let existingHash: string | null = existingMeta?.contentHash ?? null;
-      if (existingHash == null) {
-        try {
-          existingHash = (
-            await hashAndSizeSkillDirAsync(
-              skillsDirJoin(this.library.skillsDir, existingMeta?.relPath ?? existing.dirName),
-            )
-          ).hash;
-        } catch {
-          existingHash = null;
-        }
+    let sizeBytes: number | undefined;
+    if (existing != null) {
+      try {
+        const hashed = await hashAndSizeSkillDirAsync(info.root);
+        sizeBytes = hashed.sizeBytes;
+        const existingMeta = readSkillMeta(this.library.skillsDir, existing.dirName);
+        const existingHash = existingMeta?.contentHash ?? (
+          await hashAndSizeSkillDirAsync(
+            skillsDirJoin(this.library.skillsDir, existingMeta?.relPath ?? existing.relPath),
+          )
+        ).hash;
+        sameContent = existingHash === hashed.hash;
+      } catch {
+        // 文件已移走或不可读时，不能把同名技能标为内容一致。
       }
-      sameContent = existingHash != null && existingHash === hash;
     }
     return {
       dirName: info.entry,

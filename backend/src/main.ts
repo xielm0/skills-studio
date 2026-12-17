@@ -397,6 +397,8 @@ const SCREENSHOT_SCENARIOS: Record<string, ScreenshotRoute[]> = {
         await T11_WAIT(1500);
         document.querySelector('[data-rel-path="references/file-01.md"]')?.click();
         await T11_WAIT(500);
+        document.querySelector('[data-testid="skill-save"]')?.click();
+        await T11_WAIT(300);
         const editor = document.querySelector('[data-testid="skill-editor"]');
         if (!editor) return false;
         const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(editor), 'value').set;
@@ -1576,8 +1578,8 @@ async function runInteractionCheck(): Promise<void> {
         out.tabsAfter = document.querySelectorAll('[data-testid="skill-tab"]').length;
         check('点击树中文件打开/激活标签', out.tabsAfter === out.tabsBefore + 1);
 
-        out.previewDefault = Boolean(document.querySelector('[data-testid="skill-preview"]'));
-        check('文件默认以预览打开', out.previewDefault);
+        out.previewDefault = Boolean(document.querySelector('[data-testid="skill-preview"] [data-document-markdown] h1'));
+        check('Markdown 文件默认渲染正文', out.previewDefault);
         out.actionCount = document.querySelectorAll('[data-testid="skill-save"]').length;
         check('文件行只有一个操作按钮', out.actionCount === 1);
         document.querySelector('[data-testid="skill-save"]').click();
@@ -1596,6 +1598,7 @@ async function runInteractionCheck(): Promise<void> {
         const tabs = [...document.querySelectorAll('[data-testid="skill-tab"]')];
         tabs[0].querySelector('button').click();
         await wait(300);
+        check('未编辑的标签保持 Markdown 阅读态', Boolean(document.querySelector('[data-testid="skill-preview"] [data-document-markdown]')));
         tabs[tabs.length - 1].querySelector('button').click();
         await wait(300);
         out.dirtyKept = (document.querySelector('[data-testid="skill-editor"]')?.value ?? '').includes('未保存内容-自检');
