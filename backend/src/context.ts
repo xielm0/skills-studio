@@ -339,7 +339,7 @@ export class AppContext {
     const catalog = new SkillCatalogService({
       library,
       agents: this.agents,
-      reports: new EvalReportStore(path.join(library.libraryDir, 'reports'), (skillId) => library.getSkillDetail(skillId)?.name ?? null),
+      reports: new EvalReportStore(path.join(library.libraryDir, 'reports'), (skillId) => library.getIndexedSkill(skillId)?.name ?? null),
       updateState: (skillId, source) => updates.getState(skillId, source),
       lock,
       logger: this.logger,
@@ -381,8 +381,8 @@ export class AppContext {
     const backup = new BackupService({ library, dataDir: this.dataDir, lock, logger: this.logger });
     const sync = new SyncService({ backup, library, dataDir: this.dataDir });
     // 库内技能被手动挪位后：每次重扫完成即自愈 Agent 侧过期链接（文件监视 / 打开中心库页都走重扫）
-    library.onRescanned = () => {
-      void deploy.reconcileStaleLinks().catch(() => {});
+    library.onRescanned = async () => {
+      await deploy.reconcileStaleLinks();
     };
     return { library, sources, deploy, catalog, updates, agentSkills, removal, market, install, backup, sync, lock };
   }

@@ -972,7 +972,7 @@ export class SkillDeployService {
    */
   async reconcileStaleLinks(): Promise<number> {
     let fixed = 0;
-    for (const skill of this.library.listSkills()) {
+    for (const skill of this.library.listIndexedSkills()) {
       if (skill.missing) continue;
       const intent = readSkillMeta(this.library.skillsDir, skill.dirName)?.sync.agents ?? [];
       if (intent.length === 0) continue;

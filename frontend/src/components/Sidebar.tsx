@@ -93,7 +93,7 @@ function SessionItem({
   now: number;
   menuOpen: boolean;
   onOpen: () => void;
-  onMenu: (anchor: HTMLElement) => void;
+  onMenu: (anchor: HTMLButtonElement) => void;
 }) {
   const running = item.running || item.status === 'running' || item.status === 'queued';
   const failed = item.status === 'failed';
@@ -168,8 +168,8 @@ export function Sidebar({ active, activeSessionId, libraryFolder }: { active: Ro
   const [folderEdit, setFolderEdit] = useState<{ mode: 'create' | 'rename'; from: string; value: string } | null>(null);
   const [sessions, setSessions] = useState<ConversationListItem[]>([]);
   const [loaded, setLoaded] = useState(false);
-  /** 会话行的「⋯」菜单：记录被点开的会话与弹出坐标（fixed，避免被列表滚动区裁剪） */
-  const [menu, setMenu] = useState<{ sessionId: string; top: number; left: number } | null>(null);
+  /** 会话行的「⋯」菜单：记录被点开的会话与按钮在视口中的位置。 */
+  const [menu, setMenu] = useState<{ sessionId: string; anchor: DOMRect } | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const reload = useRef<() => Promise<void>>(async () => undefined);
@@ -299,20 +299,20 @@ export function Sidebar({ active, activeSessionId, libraryFolder }: { active: Ro
     return () => window.removeEventListener('keydown', onKey);
   }, [menu, folderMenu, folderEdit]);
 
-  const openMenu = useCallback((sessionId: string, anchor: HTMLElement) => {
-    // 用整行的位置定位：菜单按钮在 hover 之前是隐藏的，自身 rect 不可靠
-    const row = anchor.closest('[data-testid="session-item"]') ?? anchor;
-    const rect = row.getBoundingClientRect();
-    const width = 144;
-    const height = 38;
-    const below = rect.bottom + 4;
-    const top = below + height > window.innerHeight ? Math.max(8, rect.top - height - 4) : below;
-    setMenu({
-      sessionId,
-      top,
-      left: Math.max(8, Math.min(Math.round(rect.right - width), window.innerWidth - width - 8)),
-    });
-  }, []);
+  const positionSessionMenu = useCallback((element: HTMLDivElement | null) => {
+    if (!element || !menu) return;
+    const { anchor } = menu;
+    const { width, height } = element.getBoundingClientRect();
+    const gap = 4;
+    const inset = 8;
+    const below = anchor.bottom + gap;
+    const top = below + height <= window.innerHeight - inset
+      ? below
+      : Math.max(inset, anchor.top - height - gap);
+    const left = Math.max(inset, Math.min(anchor.left, window.innerWidth - width - inset));
+    element.style.top = `${top}px`;
+    element.style.left = `${left}px`;
+  }, [menu]);
 
   /** 归档会话＝删除会话记录与运行日志（不可恢复）。删当前会话时回到空白新对话。 */
   const archiveSession = async (sessionId: string) => {
@@ -441,7 +441,7 @@ export function Sidebar({ active, activeSessionId, libraryFolder }: { active: Ro
                   if (item.id === activeSessionId) return;
                   navigate('chat', { session: item.id });
                 }}
-                onMenu={(anchor) => openMenu(item.id, anchor)}
+                onMenu={(anchor) => setMenu({ sessionId: item.id, anchor: anchor.getBoundingClientRect() })}
               />
             ))
           )}
@@ -520,7 +520,7 @@ export function Sidebar({ active, activeSessionId, libraryFolder }: { active: Ro
           <div className={s.menuBackdrop} role="presentation" onMouseDown={() => setMenu(null)} />
           <div
             className={s.menu}
-            style={{ top: menu.top, left: menu.left }}
+            ref={positionSessionMenu}
             role="menu"
             data-testid="session-menu"
           >

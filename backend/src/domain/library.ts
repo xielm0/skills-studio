@@ -443,17 +443,17 @@ export class SkillLibraryService {
     // 本轮写入的元数据回声若落在窗口外会再次触发重扫（自激循环）——
     // 末尾对整个元数据目录再登记一次，覆盖「刚写完」的回声到达时间。
     this.watcher?.noteSelfWrite(skillMetaDir(this.skillsDir));
-    this.notifyRescanned();
+    await this.notifyRescanned();
     return { total: records.length, added, changed, missing, restored, events };
   }
 
   /** 重扫完成回调（context 注入：触发 Agent 侧过期链接自愈）。回调异常不影响重扫结果。 */
-  onRescanned: (() => void) | null = null;
+  onRescanned: (() => void | Promise<void>) | null = null;
 
-  private notifyRescanned(): void {
+  private async notifyRescanned(): Promise<void> {
     if (this.onRescanned == null) return;
     try {
-      this.onRescanned();
+      await this.onRescanned();
     } catch (err) {
       this.logger?.info('library:on-rescanned-failed', { error: (err as Error).message });
     }
@@ -462,6 +462,10 @@ export class SkillLibraryService {
   /** 读取索引中的技能摘要，供自行校验链接状态的调用方使用。 */
   listIndexedSkills(): SkillSummary[] {
     return this.index.list();
+  }
+
+  getIndexedSkill(skillId: string): SkillSummary | null {
+    return this.index.get(skillId);
   }
 
   /**
@@ -511,7 +515,7 @@ export class SkillLibraryService {
    * 探针未注入或未实现 verifyBatch 时，回退同步逐条 verify（语义不变）。
    */
   async listSkillsWithDeployStatus(filter?: { sourceType?: string; origin?: string }): Promise<SkillSummary[]> {
-    const all = this.index.list();
+    const all = this.listIndexedSkills();
     const filtered = filter
       ? all.filter((s) => {
           if (!s.source) return false;
@@ -520,11 +524,16 @@ export class SkillLibraryService {
           return true;
         })
       : all;
+    return this.withDeployStatuses(filtered);
+  }
+
+  /** 只校验调用方已选中的技能，避免为不显示的条目读取同步状态。 */
+  async withDeployStatuses(skills: SkillSummary[]): Promise<SkillSummary[]> {
     const probe = this.deploymentProbe;
-    if (probe == null) return filtered;
-    if (probe.verifyBatch == null) return filtered.map((s) => this.withDeployStatus(s));
-    const results = await probe.verifyBatch(filtered);
-    return filtered.map((s) => {
+    if (probe == null || skills.length === 0) return skills;
+    if (probe.verifyBatch == null) return skills.map((s) => this.withDeployStatus(s));
+    const results = await probe.verifyBatch(skills);
+    return skills.map((s) => {
       const result = results.get(s.skillId) ?? { deployed: [], configured: [] };
       return {
         ...s,

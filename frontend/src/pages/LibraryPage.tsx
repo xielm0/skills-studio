@@ -53,7 +53,6 @@ function useDismiss(open: boolean, close: () => void): void {
 
 function MenuPopover({
   row,
-  hasReport,
   updateAvailable,
   showMove,
   folders,
@@ -62,7 +61,6 @@ function MenuPopover({
   onClose,
 }: {
   row: LibrarySkillRow;
-  hasReport: boolean;
   updateAvailable: boolean;
   /** 库里有文件夹时才提供「移动到文件夹」（没有目标就没有入口） */
   showMove: boolean;
@@ -73,7 +71,15 @@ function MenuPopover({
 }) {
   /** 子菜单紧贴「移动到文件夹」向右展开；悬停即开，点击可切换 */
   const [moveOpen, setMoveOpen] = useState(false);
+  const [hasReport, setHasReport] = useState(false);
   useDismiss(true, onClose);
+  useEffect(() => {
+    let alive = true;
+    void request('library:report', { skillId: row.skillId, existsOnly: true }).then((result) => {
+      if (alive && result.ok) setHasReport(result.data.exists);
+    });
+    return () => { alive = false; };
+  }, [row.skillId]);
   const currentFolder = row.relPath === row.dirName ? '' : row.relPath.slice(0, row.relPath.indexOf('/'));
   return (
     <div className={s.menu} data-popover="true" role="menu" data-testid="library-row-menu-popover">
@@ -510,7 +516,6 @@ function SkillTable({
                   {menuFor === row.skillId ? (
                     <MenuPopover
                       row={row}
-                      hasReport={row.hasReport}
                       updateAvailable={row.updateAvailable}
                       showMove={hasFolders}
                       folders={folders}
@@ -598,7 +603,6 @@ function SkillGrid({
                 {menuFor === row.skillId ? (
                   <MenuPopover
                     row={row}
-                    hasReport={row.hasReport}
                     updateAvailable={row.updateAvailable}
                     showMove={hasFolders}
                     folders={folders}
@@ -779,11 +783,13 @@ export function LibraryPage({ folder }: { folder: string }) {
       group: filters.group || undefined,
       sourceType: filters.sourceType || undefined,
       agentId: filters.agentId || undefined,
+      includeFacets: true,
     };
     void request('library:list', filter).then((result) => {
       if (!alive || folderRef.current !== folder) return;
       if (result.ok) {
         setRows(result.data.items);
+        setFacets(result.data.facets ?? null);
         setError(null);
       } else {
         setRows([]);
@@ -797,9 +803,8 @@ export function LibraryPage({ folder }: { folder: string }) {
 
   useEffect(() => {
     let alive = true;
-    void Promise.all([request('library:facets', { folder }), request('agents:list'), request('library:folders')]).then(([facetResult, agentsResult, folderResult]) => {
+    void Promise.all([request('agents:list'), request('library:folders')]).then(([agentsResult, folderResult]) => {
       if (!alive || folderRef.current !== folder) return;
-      if (facetResult.ok) setFacets(facetResult.data);
       if (agentsResult.ok) setAgents(agentsResult.data.agents);
       if (folderResult.ok) setFolders(folderResult.data.folders);
     });
@@ -947,7 +952,6 @@ export function LibraryPage({ folder }: { folder: string }) {
     }
     if (!result.data.exists) {
       setNotice('该 Skill 还没有评测结果文件');
-      refresh();
       return;
     }
     setReportView({ name: row.name, text: result.data.text ?? '' });

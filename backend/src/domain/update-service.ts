@@ -117,7 +117,7 @@ export class SkillUpdateService {
   checkAll(): Promise<void> {
     if (this.checking) return this.checking;
     const run = async () => {
-      for (const skill of this.opts.library.listSkills()) {
+      for (const skill of this.opts.library.listIndexedSkills()) {
         const meta = readSkillMeta(this.opts.library.skillsDir, skill.dirName);
         if (!meta || !this.supports(meta.source)) continue;
         try {

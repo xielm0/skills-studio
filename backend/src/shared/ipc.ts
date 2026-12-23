@@ -439,8 +439,6 @@ export interface LibrarySkillRow {
   configuredAgents: string[];
   /** 意图在、链接缺失（「已配置、未执行」） */
   configuredNotDeployed: boolean;
-  /** 该技能是否有评测报告（决定「评测查看」是否出现在行菜单） */
-  hasReport: boolean;
   /** 技能目录已丢失 */
   missing: boolean;
   updatedAt: string;
@@ -456,6 +454,8 @@ export interface LibraryListRequest {
   /** 来源原始位置（Git 仓库 / 本地目录）；按 Windows 路径语义做同位置比较 */
   origin?: string;
   agentId?: string;
+  /** 同一文件夹的筛选项与列表复用本轮同步状态。 */
+  includeFacets?: boolean;
 }
 
 export interface LibraryFacetsRequest {
@@ -465,6 +465,7 @@ export interface LibraryFacetsRequest {
 export interface LibraryListResult {
   items: LibrarySkillRow[];
   total: number;
+  facets?: LibraryFacetsResult;
 }
 
 export interface LibraryFoldersResult {
@@ -553,6 +554,7 @@ export interface LibraryDetailResult extends Omit<LibrarySkillRow, 'skillId'> {
   sizeBytes: number | null;
   /** 已丢失时为 null */
   fileTree: SkillFileNode | null;
+  hasReport: boolean;
   /** 评测报告的展示路径 */
   reportPath: string | null;
   origin: LibraryDetailOrigin;
@@ -790,6 +792,8 @@ export interface LibraryRemoveResult {
 
 export interface LibraryReportRequest {
   skillId: string;
+  /** 打开行菜单时仅检查报告是否存在。 */
+  existsOnly?: boolean;
 }
 
 export interface LibraryReportResult {

@@ -367,7 +367,7 @@ async function seedCatalog() {
   // 评测报告：仅 big-skill 有（菜单显示「评测查看」；其余技能不显示）
   fs.mkdirSync(path.join(dirs.lib, 'reports'), { recursive: true });
   fs.writeFileSync(
-    path.join(dirs.lib, 'reports', `${byName.get('big-skill')}.md`),
+    ctx.catalog.reportPath(byName.get('big-skill')),
     '# 评测结果 · big-skill\n\n总评：结构完整，触发描述清晰。\n\n## 逐项检查\n- frontmatter：通过\n- 文件组织：references / scripts / assets 分层合理\n- 可执行步骤：需要补充失败回退说明\n\n## 结论\n建议改进：在「执行步骤」中补充异常处理。\n',
     'utf8',
   );

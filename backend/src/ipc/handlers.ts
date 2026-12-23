@@ -786,9 +786,12 @@ export function createIpcHandlers(deps: IpcHandlerDeps): IpcHandlers {
     /* ────────────────────────── T11：Skills 中心库 ────────────────────────── */
 
     'library:list': async (payload: LibraryListRequest): Promise<LibraryListResult> => {
-      const folder = (payload as { folder?: unknown } | undefined)?.folder;
+      const { folder, includeFacets } = (payload as { folder?: unknown; includeFacets?: unknown } | undefined) ?? {};
       if (folder !== undefined && typeof folder !== 'string') {
         throw new AgentError('BAD_REQUEST', '参数 folder 必须是字符串');
+      }
+      if (includeFacets !== undefined && typeof includeFacets !== 'boolean') {
+        throw new AgentError('BAD_REQUEST', '参数 includeFacets 必须是布尔值');
       }
       const filter: LibraryListRequest = {
         query: optionalString(payload, 'query'),
@@ -797,6 +800,7 @@ export function createIpcHandlers(deps: IpcHandlerDeps): IpcHandlers {
         sourceType: optionalString(payload, 'sourceType'),
         origin: optionalString(payload, 'origin'),
         agentId: optionalString(payload, 'agentId'),
+        includeFacets,
       };
       return await context.catalog.list(filter);
     },
@@ -844,8 +848,6 @@ export function createIpcHandlers(deps: IpcHandlerDeps): IpcHandlers {
     // 手动移动技能目录靠「打开页面」与库监视事件两条路恢复）
     'library:rescan': async () => {
       const res = await context.library.rescan();
-      // 打开中心库页触发的对账：等过期链接重定向完成再返回，界面探针立即拿到正确状态
-      await context.deploy.reconcileStaleLinks();
       return { total: res.total, added: res.added, changed: res.changed, missing: res.missing, restored: res.restored };
     },
 
@@ -1069,8 +1071,13 @@ export function createIpcHandlers(deps: IpcHandlerDeps): IpcHandlers {
       };
     },
 
-    'library:report': (payload: LibraryReportRequest): LibraryReportResult =>
-      context.catalog.report(requireString(payload, 'skillId')),
+    'library:report': (payload: LibraryReportRequest): LibraryReportResult => {
+      const skillId = requireString(payload, 'skillId');
+      if (payload.existsOnly !== undefined && typeof payload.existsOnly !== 'boolean') {
+        throw new AgentError('BAD_REQUEST', '参数 existsOnly 必须是布尔值');
+      }
+      return payload.existsOnly ? { exists: context.catalog.hasReport(skillId) } : context.catalog.report(skillId);
+    },
 
     'conversation:prefill': (payload: ConversationPrefillRequest): ConversationPrefillResult => {
       const skillId = requireString(payload, 'skillId');

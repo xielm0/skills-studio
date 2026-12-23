@@ -168,12 +168,17 @@ export class SkillCatalogService {
       }
       return true;
     });
-    return { items, total: items.length };
+    const result: LibraryListResult = { items, total: items.length };
+    if (filter.includeFacets) result.facets = this.buildFacets(rows);
+    return result;
   }
 
   /** 筛选可选值：Group / 来源 / 启用中的 Agent（计数按当前文件夹，不受其他筛选影响）。 */
   async facets(folder?: string): Promise<LibraryFacetsResult> {
-    const rows = await this.rows(folder);
+    return this.buildFacets(await this.rows(folder));
+  }
+
+  private buildFacets(rows: LibrarySkillRow[]): LibraryFacetsResult {
     const groups = new Map<string, number>();
     const sources = new Map<string, { label: string; count: number }>();
     const agents = new Map<string, number>();
@@ -214,6 +219,7 @@ export class SkillCatalogService {
       contentHash: detail.contentHash,
       sizeBytes: detail.sizeBytes,
       fileTree: detail.fileTree as SkillFileNode | null,
+      hasReport: this.hasReport(skillId),
       reportPath: this.reportPath(skillId),
       origin: 'library',
       isManagedLink: false,
@@ -354,12 +360,12 @@ export class SkillCatalogService {
   /** 列表行（异步）：技能摘要走批量异步探针，首屏列表不在主进程逐技能同步 stat。 */
   private async rows(folder?: string): Promise<LibrarySkillRow[]> {
     const agents = this.agents.list();
-    return (await this.library.listSkillsWithDeployStatus())
-      .filter((skill) => {
-        if (folder === undefined) return true;
-        const slash = skill.relPath.indexOf('/');
-        return folder === '' ? slash < 0 : slash >= 0 && skill.relPath.slice(0, slash) === folder;
-      })
+    const skills = this.library.listIndexedSkills().filter((skill) => {
+      if (folder === undefined) return true;
+      const slash = skill.relPath.indexOf('/');
+      return folder === '' ? slash < 0 : slash >= 0 && skill.relPath.slice(0, slash) === folder;
+    });
+    return (await this.library.withDeployStatuses(skills))
       .sort((a, b) => a.dirName.localeCompare(b.dirName))
       .map((s) => this.toRow(s, agents));
   }
@@ -389,7 +395,6 @@ export class SkillCatalogService {
       deployedAgents: skill.deployedAgents,
       configuredAgents: skill.configuredAgents ?? [],
       configuredNotDeployed: skill.configuredNotDeployed === true,
-      hasReport: this.hasReport(skill.skillId),
       missing: skill.missing,
       updatedAt: skill.updatedAt,
     };
